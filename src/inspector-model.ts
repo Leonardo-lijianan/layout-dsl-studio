@@ -47,6 +47,7 @@ function componentPropertyFields(
   for (const [name, untypedField] of Object.entries(propsType.fields)) {
     if (!isRecord(untypedField)) continue;
     const field = untypedField as TypeNode;
+    if (isRecord(field.extensions) && field.extensions['x-derived'] === true) continue;
     const resolved = resolveTypeNode(field);
     if (name === 'style' && resolved.type === 'object' && isRecord(resolved.fields)) {
       for (const [styleName, styleField] of Object.entries(resolved.fields)) {

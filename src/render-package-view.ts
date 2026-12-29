@@ -1,4 +1,19 @@
-import type { LdcRenderPackageManifest, LdcRenderPackageSource } from 'layout-dsl-core/browser';
+import type {
+  RenderPackageManifest,
+  RenderPackageSource,
+  TemplatePart,
+} from 'layout-dsl-core/render-package/browser';
+import {
+  directCrpProperty,
+  evaluateConditionExpression,
+  isSafeRuntimeUrl,
+  isTruthy,
+  parseConditionTemplate,
+  parseLoopExpression,
+  parseTemplateParts,
+  resolveValuePath,
+  toKebabCase,
+} from 'layout-dsl-core/render-package/browser';
 import type { LdcNode } from './project-model.js';
 import { isRecord } from './project-model.js';
 
@@ -50,104 +65,9 @@ function assetDataUrl(
   return `data:${mimeType};base64,${btoa(binary)}`;
 }
 
-function sanitizedTemplate(
-  source: string,
-  packageFiles: Map<string, string | Uint8Array>,
-  templatePath: string,
-): DocumentFragment {
-  const parsed = new DOMParser().parseFromString(source, 'text/html');
-  const fragment = document.createDocumentFragment();
-  const allowedTemplateTags = new Set([
-    'a',
-    'article',
-    'aside',
-    'b',
-    'blockquote',
-    'br',
-    'button',
-    'code',
-    'div',
-    'em',
-    'footer',
-    'h1',
-    'h2',
-    'h3',
-    'h4',
-    'h5',
-    'h6',
-    'header',
-    'hr',
-    'i',
-    'img',
-    'label',
-    'li',
-    'main',
-    'ol',
-    'p',
-    'section',
-    'small',
-    'span',
-    'strong',
-    'ul',
-  ]);
-  const copyChildren = (from: ParentNode, to: ParentNode): void => {
-    for (const child of from.childNodes) {
-      if (child.nodeType === Node.TEXT_NODE) {
-        to.appendChild(document.createTextNode(child.textContent ?? ''));
-        continue;
-      }
-      if (
-        !(child instanceof HTMLElement) ||
-        !allowedTemplateTags.has(child.tagName.toLowerCase())
-      ) {
-        continue;
-      }
-      const copy = document.createElement(child.tagName.toLowerCase());
-      for (const attribute of [...child.attributes]) {
-        const name = attribute.name.toLowerCase();
-        const value = attribute.value;
-        if (
-          name === 'class' ||
-          name === 'id' ||
-          name === 'title' ||
-          name === 'role' ||
-          name.startsWith('aria-') ||
-          name === 'data-crp-prop' ||
-          name === 'data-crp-style' ||
-          name === 'data-crp-class' ||
-          name === 'data-crp-attr' ||
-          name === 'data-crp-slot' ||
-          name === 'data-crp-children' ||
-          name === 'alt' ||
-          name === 'width' ||
-          name === 'height'
-        ) {
-          copy.setAttribute(name, value);
-        } else if (
-          name === 'type' &&
-          child.tagName.toLowerCase() === 'button' &&
-          value === 'button'
-        ) {
-          copy.setAttribute(name, value);
-        } else if (name === 'src') {
-          const assetPath = packageAssetPath(value, templatePath);
-          const url = assetPath ? assetDataUrl(packageFiles.get(assetPath), assetPath) : undefined;
-          if (url) copy.setAttribute('src', url);
-        } else if (name === 'href' && value.startsWith('#')) {
-          copy.setAttribute(name, value);
-        }
-      }
-      to.appendChild(copy);
-      copyChildren(child, copy);
-    }
-  };
-  copyChildren(parsed.body, fragment);
-  return fragment;
-}
-
 function packageStyles(
-  manifest: LdcRenderPackageManifest,
-  source: LdcRenderPackageSource,
+  manifest: RenderPackageManifest,
+  source: RenderPackageSource,
   variantName: string,
 ): string {
   const variant = manifest.variants[variantName];
@@ -207,41 +127,6 @@ function applySafeStyle(target: HTMLElement, property: string, value: unknown): 
   target.style.setProperty(cssProperty, String(value));
 }
 
-function applyBoundClasses(
-  target: HTMLElement,
-  props: Record<string, unknown>,
-  names: string,
-): void {
-  for (const name of names.split(/\s+/).filter(Boolean)) {
-    const value = props[name];
-    if (typeof value === 'boolean') {
-      target.classList.toggle(`is-${name}`, value);
-      target.classList.toggle(`is-not-${name}`, !value);
-      continue;
-    }
-    if (typeof value !== 'string' && typeof value !== 'number') continue;
-    const classPrefix = `${name}--`;
-    for (const existingClass of [...target.classList]) {
-      if (existingClass.startsWith(classPrefix)) target.classList.remove(existingClass);
-    }
-    const safeValue = String(value);
-    if (/^[a-z\d_-]+$/i.test(safeValue)) target.classList.add(`${classPrefix}${safeValue}`);
-  }
-}
-
-function applyBoundAttributes(
-  target: HTMLElement,
-  props: Record<string, unknown>,
-  names: string,
-): void {
-  const allowedAttributes = new Set(['checked', 'disabled', 'hidden', 'readonly', 'required']);
-  for (const name of names.split(/\s+/).filter(Boolean)) {
-    if (!allowedAttributes.has(name)) continue;
-    if (props[name] === true) target.setAttribute(name, '');
-    else target.removeAttribute(name);
-  }
-}
-
 function applyComponentLayout(container: HTMLElement, node: LdcNode): void {
   const props = isRecord(node.props) ? node.props : {};
   const gapValue = props.gutter ?? props.size;
@@ -293,12 +178,324 @@ function applyComponentLayout(container: HTMLElement, node: LdcNode): void {
   }
 }
 
-export {
-  applyBoundAttributes,
-  applyBoundClasses,
-  applyComponentLayout,
-  applySafeStyle,
-  packageStyles,
-  packageText,
-  sanitizedTemplate,
-};
+type ScopeFrame = { variable: string; value: unknown; index: number };
+
+const forbiddenTemplateTags = new Set([
+  'applet',
+  'base',
+  'embed',
+  'foreignobject',
+  'frame',
+  'frameset',
+  'iframe',
+  'link',
+  'math',
+  'meta',
+  'noscript',
+  'object',
+  'portal',
+  'script',
+  'style',
+  'svg',
+]);
+
+const booleanTemplateAttributes = new Set([
+  'checked',
+  'disabled',
+  'hidden',
+  'multiple',
+  'readonly',
+  'required',
+  'selected',
+]);
+
+const safeTemplateAttributes = new Set([
+  'accept',
+  'alt',
+  'autocomplete',
+  'checked',
+  'cols',
+  'colspan',
+  'disabled',
+  'for',
+  'height',
+  'hidden',
+  'href',
+  'id',
+  'inputmode',
+  'max',
+  'maxlength',
+  'min',
+  'minlength',
+  'multiple',
+  'name',
+  'placeholder',
+  'readonly',
+  'required',
+  'role',
+  'rows',
+  'rowspan',
+  'scope',
+  'selected',
+  'size',
+  'slot',
+  'span',
+  'src',
+  'step',
+  'tabindex',
+  'title',
+  'type',
+  'value',
+  'width',
+  'wrap',
+]);
+
+function templateText(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : '';
+}
+
+function templateRootResolver(
+  props: Record<string, unknown>,
+  frames: readonly ScopeFrame[],
+): (root: string) => unknown {
+  return (root) => {
+    if (root === 'crp') return props;
+    if (root === 'index') return frames[frames.length - 1]?.index;
+    for (let index = frames.length - 1; index >= 0; index -= 1) {
+      if (frames[index]?.variable === root) return frames[index]?.value;
+    }
+    return undefined;
+  };
+}
+
+function templatePartsText(
+  parts: readonly TemplatePart[],
+  resolveRoot: (root: string) => unknown,
+): string {
+  let text = '';
+  for (const part of parts) {
+    text +=
+      part.kind === 'text' ? part.value : templateText(resolveValuePath(part.path, resolveRoot));
+  }
+  return text;
+}
+
+function templateClassTokens(
+  parts: readonly TemplatePart[],
+  resolveRoot: (root: string) => unknown,
+): string[] {
+  const tokens = new Set<string>();
+  for (const part of parts) {
+    if (part.kind === 'text') {
+      for (const token of part.value.split(/\s+/)) {
+        if (token) tokens.add(token);
+      }
+      continue;
+    }
+    const property = directCrpProperty(part.path);
+    if (!property) continue;
+    const value = resolveValuePath(part.path, resolveRoot);
+    if (typeof value === 'boolean') {
+      if (value) tokens.add(toKebabCase(property));
+    } else if (typeof value === 'string' || typeof value === 'number') {
+      const text = String(value);
+      if (/^[a-z0-9_-]+$/i.test(text)) tokens.add(`${property}--${text}`);
+    }
+  }
+  return [...tokens];
+}
+
+function renderCrpElement(
+  source: HTMLElement,
+  parent: Node,
+  frames: readonly ScopeFrame[],
+  props: Record<string, unknown>,
+  packageFiles: Map<string, string | Uint8Array>,
+  templatePath: string,
+): void {
+  const tagName = source.tagName.toLowerCase();
+  if (forbiddenTemplateTags.has(tagName) || tagName === 'template') return;
+  const resolveRoot = templateRootResolver(props, frames);
+  const target = document.createElement(tagName);
+
+  for (const attribute of [...source.attributes]) {
+    const name = attribute.name.toLowerCase();
+    if (
+      name === 'crp-if' ||
+      name === 'crp-else-if' ||
+      name === 'crp-else' ||
+      name === 'crp-each' ||
+      name.startsWith('data-crp-')
+    ) {
+      continue;
+    }
+    if (name === 'class') {
+      const parsed = parseTemplateParts(attribute.value);
+      if (!parsed.ok) continue;
+      const tokens = templateClassTokens(parsed.value, resolveRoot);
+      if (tokens.length > 0) target.setAttribute('class', tokens.join(' '));
+      continue;
+    }
+    if (name === 'style') {
+      const parsed = parseTemplateParts(attribute.value);
+      const single = parsed.ok && parsed.value.length === 1 ? parsed.value[0] : undefined;
+      if (single?.kind !== 'path' || directCrpProperty(single.path) !== 'style') continue;
+      const styles = resolveValuePath(single.path, resolveRoot);
+      if (!isRecord(styles)) continue;
+      for (const [property, value] of Object.entries(styles)) {
+        applySafeStyle(target, property, value);
+      }
+      continue;
+    }
+    if (
+      !safeTemplateAttributes.has(name) &&
+      !name.startsWith('aria-') &&
+      !name.startsWith('data-')
+    ) {
+      continue;
+    }
+    const parsed = parseTemplateParts(attribute.value);
+    if (!parsed.ok) continue;
+    if (booleanTemplateAttributes.has(name)) {
+      const single = parsed.value.length === 1 ? parsed.value[0] : undefined;
+      if (single?.kind === 'path') {
+        if (isTruthy(resolveValuePath(single.path, resolveRoot))) target.setAttribute(name, '');
+        else target.removeAttribute(name);
+        continue;
+      }
+    }
+    if (name === 'src' || name === 'href') {
+      const hasPath = parsed.value.some((part) => part.kind === 'path');
+      if (hasPath) {
+        const value = templatePartsText(parsed.value, resolveRoot);
+        if (isSafeRuntimeUrl(value)) target.setAttribute(name, value);
+        continue;
+      }
+      const value = templatePartsText(parsed.value, resolveRoot);
+      if (value.startsWith('#')) {
+        target.setAttribute(name, value);
+        continue;
+      }
+      const assetPath = packageAssetPath(value, templatePath);
+      const url = assetPath ? assetDataUrl(packageFiles.get(assetPath), assetPath) : undefined;
+      if (url) target.setAttribute(name, url);
+      continue;
+    }
+    target.setAttribute(name, templatePartsText(parsed.value, resolveRoot));
+  }
+
+  parent.appendChild(target);
+  renderCrpNodes(source.childNodes, target, frames, props, packageFiles, templatePath);
+}
+
+function renderCrpNodes(
+  sourceNodes: NodeListOf<ChildNode>,
+  parent: Node,
+  frames: readonly ScopeFrame[],
+  props: Record<string, unknown>,
+  packageFiles: Map<string, string | Uint8Array>,
+  templatePath: string,
+): void {
+  const nodes = [...sourceNodes];
+  const resolveRoot = templateRootResolver(props, frames);
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index];
+    if (!node) continue;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const parsed = parseTemplateParts(node.textContent ?? '');
+      if (!parsed.ok) continue;
+      parent.appendChild(document.createTextNode(templatePartsText(parsed.value, resolveRoot)));
+      continue;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || !(node instanceof HTMLElement)) continue;
+    if (node instanceof HTMLTemplateElement) {
+      const each = node.getAttribute('crp-each');
+      if (!each) continue;
+      const parsed = parseLoopExpression(each);
+      if (!parsed.ok) continue;
+      const values = resolveValuePath(parsed.value.path, resolveRoot);
+      if (!Array.isArray(values)) continue;
+      const variable = parsed.value.alias ?? 'item';
+      for (let itemIndex = 0; itemIndex < values.length; itemIndex += 1) {
+        const itemFrames = [...frames, { variable, value: values[itemIndex], index: itemIndex }];
+        renderCrpNodes(
+          node.content.childNodes,
+          parent,
+          itemFrames,
+          props,
+          packageFiles,
+          templatePath,
+        );
+      }
+      continue;
+    }
+    if (node.hasAttribute('crp-if')) {
+      const chain: HTMLElement[] = [node];
+      let scan = index + 1;
+      while (scan < nodes.length) {
+        let candidateIndex = scan;
+        while (candidateIndex < nodes.length) {
+          const candidate = nodes[candidateIndex];
+          if (candidate?.nodeType === Node.COMMENT_NODE) {
+            candidateIndex += 1;
+            continue;
+          }
+          if (
+            candidate?.nodeType === Node.TEXT_NODE &&
+            (candidate.textContent ?? '').trim() === ''
+          ) {
+            candidateIndex += 1;
+            continue;
+          }
+          break;
+        }
+        const candidate = nodes[candidateIndex];
+        if (
+          !(candidate instanceof HTMLElement) ||
+          (!candidate.hasAttribute('crp-else-if') && !candidate.hasAttribute('crp-else'))
+        ) {
+          break;
+        }
+        chain.push(candidate);
+        scan = candidateIndex + 1;
+      }
+      let selected: HTMLElement | undefined;
+      for (const candidate of chain) {
+        const condition = candidate.getAttribute('crp-if') ?? candidate.getAttribute('crp-else-if');
+        if (condition === null) {
+          selected = candidate;
+          break;
+        }
+        const parsed = parseConditionTemplate(condition);
+        if (parsed.ok && isTruthy(evaluateConditionExpression(parsed.value, resolveRoot))) {
+          selected = candidate;
+          break;
+        }
+      }
+      if (selected) {
+        renderCrpElement(selected, parent, frames, props, packageFiles, templatePath);
+      }
+      index = scan - 1;
+      continue;
+    }
+    if (node.hasAttribute('crp-else-if') || node.hasAttribute('crp-else')) continue;
+    renderCrpElement(node, parent, frames, props, packageFiles, templatePath);
+  }
+}
+
+function renderCrpTemplate(
+  source: string,
+  packageFiles: Map<string, string | Uint8Array>,
+  templatePath: string,
+  props: Record<string, unknown>,
+): DocumentFragment {
+  const parsed = new DOMParser().parseFromString(source, 'text/html');
+  const fragment = document.createDocumentFragment();
+  const frames: ScopeFrame[] = [];
+  renderCrpNodes(parsed.body.childNodes, fragment, frames, props, packageFiles, templatePath);
+  return fragment;
+}
+
+export { applyComponentLayout, applySafeStyle, packageStyles, packageText, renderCrpTemplate };

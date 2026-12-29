@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   addSequenceItem,
+  insertSequenceItem,
   parseProject,
   readProject,
   removeSequenceItem,
@@ -47,5 +48,23 @@ test('adding a tag option to a missing sequence creates an editable YAML sequenc
   updateValue(document, [...actionsPath, 0], 'Reset');
 
   assert.deepEqual(readProject(document).layout.children[0].props.actions, ['Reset']);
+  assert.equal(document.errors.length, 0);
+});
+
+test('inserting a sequence item at an index keeps the requested order', () => {
+  const document = parseProject(projectSource);
+  const fieldsPath = ['layout', 'children', 0, 'props', 'fields'];
+
+  assert.equal(
+    insertSequenceItem(document, fieldsPath, 0, {
+      name: 'first',
+      label: 'First',
+      widget: 'Input',
+    }),
+    true,
+  );
+  const fields = readProject(document).layout.children[0].props.fields;
+  assert.equal(fields.length, 2);
+  assert.equal(fields[0].name, 'first');
   assert.equal(document.errors.length, 0);
 });

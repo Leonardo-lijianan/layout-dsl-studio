@@ -1,5 +1,8 @@
 import { parseYamlSource } from 'any-dsl-core/browser';
-import type { LdcRenderPackageManifest, LdcRenderPackageSource } from 'layout-dsl-core/browser';
+import type {
+  RenderPackageManifest,
+  RenderPackageSource,
+} from 'layout-dsl-core/render-package/browser';
 import { bundledComponentCatalogs, bundledRenderPackages, bundledSpecs } from './assets.js';
 import type { ComponentDefinition } from './project-model.js';
 import { isRecord } from './project-model.js';
@@ -41,7 +44,7 @@ const definitionsByType = new Map(
   componentDefinitions.map((definition) => [definition.type, definition]),
 );
 
-function isRenderPackageManifest(value: unknown): value is LdcRenderPackageManifest {
+function isRenderPackageManifest(value: unknown): value is RenderPackageManifest {
   if (!isRecord(value) || !isRecord(value.component) || !isRecord(value.bindings)) return false;
   return (
     typeof value.id === 'string' &&
@@ -59,9 +62,9 @@ function renderPackageKey(id: string, version: string): string {
   return `${id}@${version}`;
 }
 
-const renderPackageSources: LdcRenderPackageSource[] = [...bundledRenderPackages];
-const renderPackages = new Map<string, LdcRenderPackageManifest>();
-const renderPackageFiles = new Map<string, LdcRenderPackageSource>();
+const renderPackageSources: RenderPackageSource[] = [...bundledRenderPackages];
+const renderPackages = new Map<string, RenderPackageManifest>();
+const renderPackageFiles = new Map<string, RenderPackageSource>();
 for (const source of renderPackageSources) {
   const bundle = parseYamlSource(source.source);
   if (bundle.doc.errors.length > 0 || !isRenderPackageManifest(bundle.value)) {

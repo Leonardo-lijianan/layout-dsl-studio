@@ -1,7 +1,7 @@
 import type { Issue } from 'any-dsl-core/browser';
 import { parseYamlSource } from 'any-dsl-core/browser';
-import type { LdcRenderPackageSource } from 'layout-dsl-core/browser';
 import { validateLdcProjectSource } from 'layout-dsl-core/browser';
+import type { RenderPackageSource } from 'layout-dsl-core/render-package/browser';
 import { bundledComponentCatalogs, bundledSpecs, exampleProject } from './assets.js';
 import type { TypeNode } from './editor-catalog.js';
 import {
@@ -35,6 +35,7 @@ import type {
 import {
   addSequenceItem,
   createComponentNode,
+  insertSequenceItem,
   isLdcNode,
   isRecord,
   moveSequenceItem,
@@ -47,13 +48,10 @@ import {
   valueAtPath,
 } from './project-model.js';
 import {
-  applyBoundAttributes,
-  applyBoundClasses,
   applyComponentLayout,
-  applySafeStyle,
   packageStyles,
   packageText,
-  sanitizedTemplate,
+  renderCrpTemplate,
 } from './render-package-view.js';
 import './styles.css';
 
@@ -65,10 +63,9 @@ root.innerHTML = `
     <div class="toolbar">
       <label class="button secondary">打开 YAML<input id="file-input" type="file" accept=".yaml,.yml"></label>
       <label class="button secondary">导入渲染包<input id="render-package-input" type="file" multiple></label>
-      <button id="export-button" class="button secondary">导出 YAML</button>
+      <button id="export-button" class="button secondary" title="保存 YAML (Ctrl+S)">保存 YAML</button>
       <button id="validate-button" class="button primary">校验项目</button>
       <button class="button secondary panel-toggle" type="button" data-panel-toggle="structure-panel" aria-controls="structure-panel" aria-pressed="false">结构</button>
-      <button class="button secondary panel-toggle" type="button" data-panel-toggle="source-panel" aria-controls="source-panel" aria-pressed="false">源码</button>
       <button class="button secondary panel-toggle" type="button" data-panel-toggle="diagnostics-panel" aria-controls="diagnostics-panel" aria-pressed="false">校验</button>
       <span id="file-name" class="file-name"></span>
     </div>
@@ -93,6 +90,10 @@ root.innerHTML = `
       <div class="canvas-toolbar">
         <div><span class="eyebrow">CANVAS</span><h2 id="canvas-title">布局画布</h2></div>
         <div class="canvas-actions">
+          <div class="canvas-mode-switch" role="group" aria-label="画布模式">
+            <button id="mode-edit" class="canvas-mode-button active" type="button" aria-pressed="true">编辑</button>
+            <button id="mode-preview" class="canvas-mode-button" type="button" aria-pressed="false">预览</button>
+          </div>
           <button id="move-up" class="icon-button" title="上移" aria-label="上移">↑</button>
           <button id="move-down" class="icon-button" title="下移" aria-label="下移">↓</button>
           <button id="delete-node" class="icon-button danger" title="删除所选组件">⌫</button>
@@ -102,15 +103,23 @@ root.innerHTML = `
       <div id="status" class="status-line"></div>
     </section>
     <aside class="right-panel panel">
-      <section class="inspector-section">
+      <div class="right-tabs" role="tablist" aria-label="右侧面板">
+        <button id="inspector-tab" class="right-tab active" type="button" role="tab" aria-selected="true" aria-controls="inspector-panel" data-right-tab="inspector">属性</button>
+        <button id="source-tab" class="right-tab" type="button" role="tab" aria-selected="false" aria-controls="source-panel" data-right-tab="source">源码</button>
+      </div>
+      <section id="inspector-panel" class="inspector-section" role="tabpanel" aria-labelledby="inspector-tab">
         <div class="panel-heading"><div><span class="eyebrow">INSPECTOR</span><h2>属性</h2></div></div>
         <div id="inspector" class="inspector"></div>
       </section>
-      <section id="source-panel" class="source-section panel-hidden">
+      <section id="source-panel" class="source-section panel-hidden" role="tabpanel" aria-labelledby="source-tab">
         <div class="panel-heading"><div><span class="eyebrow">SOURCE</span><strong>项目 YAML</strong></div><span class="source-hint">state / actions / dicts / permissions</span></div>
-        <textarea id="source-editor" spellcheck="false" aria-label="项目 YAML 源码"></textarea>
+        <div class="source-editor-frame">
+          <pre id="source-line-numbers" class="source-line-numbers" aria-hidden="true"></pre>
+          <textarea id="source-editor" wrap="off" spellcheck="false" aria-label="项目 YAML 源码"></textarea>
+        </div>
         <button id="apply-source" class="button secondary full-width">应用 YAML 修改</button>
       </section>
+      <div id="right-resizer" class="right-resizer" role="separator" aria-orientation="vertical" aria-label="调整右侧面板宽度" tabindex="0"></div>
     </aside>
   </main>
   <section id="diagnostics-panel" class="diagnostics panel panel-hidden">
@@ -135,6 +144,39 @@ const fileNameElement = requireElement(
 const sourceEditor = requireElement(
   root.querySelector<HTMLTextAreaElement>('#source-editor'),
   '#source-editor',
+);
+const sourceLineNumbers = requireElement(
+  root.querySelector<HTMLPreElement>('#source-line-numbers'),
+  '#source-line-numbers',
+);
+const sourcePanel = requireElement(
+  root.querySelector<HTMLElement>('#source-panel'),
+  '#source-panel',
+);
+const inspectorPanel = requireElement(
+  root.querySelector<HTMLElement>('#inspector-panel'),
+  '#inspector-panel',
+);
+const rightTabButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-right-tab]')];
+const workbenchElement = requireElement(
+  root.querySelector<HTMLElement>('.workbench'),
+  '.workbench',
+);
+const leftPanelElement = requireElement(
+  root.querySelector<HTMLElement>('.left-panel'),
+  '.left-panel',
+);
+const rightResizer = requireElement(
+  root.querySelector<HTMLDivElement>('#right-resizer'),
+  '#right-resizer',
+);
+const modeEditButton = requireElement(
+  root.querySelector<HTMLButtonElement>('#mode-edit'),
+  '#mode-edit',
+);
+const modePreviewButton = requireElement(
+  root.querySelector<HTMLButtonElement>('#mode-preview'),
+  '#mode-preview',
 );
 const statusElement = requireElement(root.querySelector<HTMLDivElement>('#status'), '#status');
 const issuesElement = requireElement(root.querySelector<HTMLDivElement>('#issues'), '#issues');
@@ -167,7 +209,7 @@ root.querySelectorAll<HTMLButtonElement>('[data-panel-toggle]').forEach((button)
 });
 
 let projectDocument: ProjectDocument = parseProject(exampleProject);
-let sourceText = serializeProject(projectDocument);
+let sourceText = exampleProject;
 let fileName = 'example.ldc.yaml';
 let activeSection: 'layout' | 'overlays' = 'layout';
 let selectedPath: PathSegment[] = ['layout'];
@@ -175,6 +217,11 @@ let currentIssues: Issue[] = [];
 let sourceDirty = false;
 let documentDirty = false;
 let stateVersion = 0;
+let canvasMode: 'edit' | 'preview' = 'edit';
+let draggedComponentType: string | undefined;
+let dropHighlight: HTMLElement | null = null;
+const DEFAULT_RIGHT_PANEL_WIDTH = 340;
+let rightPanelWidth = DEFAULT_RIGHT_PANEL_WIDTH;
 
 function getCurrentNode(path = selectedPath): LdcNode | undefined {
   const value = valueAtPath(readProject(projectDocument), path);
@@ -205,6 +252,162 @@ function updateDirtyIndicators(): void {
   document.title = `${dirty ? '● ' : ''}Layout DSL Studio`;
 }
 
+function updateSourceLineNumbers(): void {
+  const lineCount = sourceEditor.value.split('\n').length;
+  sourceLineNumbers.textContent = Array.from({ length: lineCount }, (_, index) =>
+    String(index + 1),
+  ).join('\n');
+}
+
+function syncSourceScroll(): void {
+  sourceLineNumbers.scrollTop = sourceEditor.scrollTop;
+}
+
+function setRightTab(tab: 'inspector' | 'source'): void {
+  inspectorPanel.classList.toggle('panel-hidden', tab !== 'inspector');
+  sourcePanel.classList.toggle('panel-hidden', tab !== 'source');
+  for (const button of rightTabButtons) {
+    const active = button.dataset.rightTab === tab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  }
+}
+
+function revealSourcePosition(line: number, column: number): void {
+  setRightTab('source');
+
+  const lines = sourceEditor.value.split('\n');
+  const lineIndex = Math.min(Math.max(line, 1), lines.length) - 1;
+  let offset = 0;
+  for (let index = 0; index < lineIndex; index += 1) offset += lines[index].length + 1;
+  const lineLength = lines[lineIndex]?.length ?? 0;
+  offset += Math.min(Math.max(column, 1), lineLength + 1) - 1;
+
+  sourceEditor.focus();
+  sourceEditor.setSelectionRange(offset, offset);
+  const lineHeight = Number.parseFloat(getComputedStyle(sourceEditor).lineHeight) || 15;
+  sourceEditor.scrollTop = Math.max(0, (lineIndex - 2) * lineHeight);
+  syncSourceScroll();
+}
+
+function applyRightPanelWidth(width: number): void {
+  const available = workbenchElement.clientWidth - leftPanelElement.getBoundingClientRect().width;
+  const maxWidth = Math.max(280, Math.min(760, available - 320));
+  rightPanelWidth = Math.min(Math.max(width, 280), maxWidth);
+  workbenchElement.style.setProperty('--right-panel-width', `${rightPanelWidth}px`);
+}
+
+function clearDropTarget(): void {
+  dropHighlight?.classList.remove('canvas-drop-target');
+  dropHighlight = null;
+}
+
+function addComponentToSequence(
+  type: string,
+  sequencePath: PathSegment[],
+  insertIndex?: number,
+): boolean {
+  if (!allowVisualEdit()) return false;
+  const definition = definitionsByType.get(type);
+  if (!definition) {
+    status(`未找到组件定义: ${type}`, true);
+    return false;
+  }
+  if (definition.overlay) {
+    status('浮层组件只能作为浮层的根节点添加', true);
+    return false;
+  }
+  const project = readProject(projectDocument);
+  const existing = valueAtPath(project, sequencePath);
+  const node = createComponentNode(definition, project);
+  let index = Array.isArray(existing) ? existing.length : 0;
+  if (typeof insertIndex === 'number') {
+    if (!Array.isArray(existing)) {
+      status('无法在该位置插入组件', true);
+      return false;
+    }
+    index = Math.min(Math.max(insertIndex, 0), existing.length);
+    if (!insertSequenceItem(projectDocument, sequencePath, index, node)) {
+      status('无法在该位置插入组件', true);
+      return false;
+    }
+  } else {
+    addSequenceItem(projectDocument, sequencePath, node);
+  }
+  selectedPath = [...sequencePath, index];
+  activeSection = sequencePath[0] === 'overlays' ? 'overlays' : 'layout';
+  setSourceFromDocument();
+  validateProject();
+  render();
+  return true;
+}
+
+function canvasRootPath(): PathSegment[] | undefined {
+  if (activeSection === 'layout') return ['layout'];
+  const project = readProject(projectDocument);
+  if (!Array.isArray(project.overlays) || project.overlays.length === 0) return undefined;
+  const selectedOverlay = selectedPath[0] === 'overlays' ? selectedPath[1] : undefined;
+  const index =
+    typeof selectedOverlay === 'number' && project.overlays[selectedOverlay] ? selectedOverlay : 0;
+  return ['overlays', index];
+}
+
+function resolveDropDestination(event: DragEvent):
+  | {
+      sequencePath: PathSegment[];
+      insertIndex?: number;
+      highlight: HTMLElement | null;
+    }
+  | undefined {
+  if (!draggedComponentType) return undefined;
+  const target = event.target;
+  const targetNode = target instanceof Element ? target.closest<HTMLElement>('.canvas-node') : null;
+  const path = parsePath(targetNode?.dataset.nodePath) ?? canvasRootPath();
+  if (!path) return undefined;
+  const project = readProject(projectDocument);
+  const node = valueAtPath(project, path);
+  if (!isLdcNode(node)) return undefined;
+  const definition = definitionsByType.get(node.type);
+  const highlight =
+    targetNode ??
+    [...canvasElement.querySelectorAll<HTMLElement>('.canvas-node')].find(
+      (candidate) => candidate.dataset.nodePath === pathKey(path),
+    ) ??
+    null;
+  if (definition?.capabilities?.container) {
+    return { sequencePath: [...path, 'children'], highlight };
+  }
+  const last = path[path.length - 1];
+  if (typeof last !== 'number') return undefined;
+  return { sequencePath: path.slice(0, -1), insertIndex: last + 1, highlight };
+}
+
+function handleCanvasDragOver(event: DragEvent): void {
+  if (!draggedComponentType) return;
+  const destination = resolveDropDestination(event);
+  if (!destination) {
+    clearDropTarget();
+    return;
+  }
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  if (dropHighlight !== destination.highlight) {
+    clearDropTarget();
+    dropHighlight = destination.highlight;
+    dropHighlight?.classList.add('canvas-drop-target');
+  }
+}
+
+function handleCanvasDrop(event: DragEvent): void {
+  const type = draggedComponentType;
+  const destination = resolveDropDestination(event);
+  draggedComponentType = undefined;
+  clearDropTarget();
+  if (!type || !destination) return;
+  event.preventDefault();
+  addComponentToSequence(type, destination.sequencePath, destination.insertIndex);
+}
+
 function allowVisualEdit(): boolean {
   if (!sourceDirty) return true;
   status('请先应用 YAML 修改，再进行画布编辑', true);
@@ -215,9 +418,10 @@ function renderPalette(): void {
   paletteElement.replaceChildren();
   const categories = new Map<string, ComponentDefinition[]>();
   for (const definition of componentDefinitions) {
-    const group = categories.get(definition.category) ?? [];
+    const groupName = definition.overlay ? '浮层组件' : definition.category;
+    const group = categories.get(groupName) ?? [];
     group.push(definition);
-    categories.set(definition.category, group);
+    categories.set(groupName, group);
   }
 
   for (const [category, definitions] of categories) {
@@ -231,6 +435,25 @@ function renderPalette(): void {
       const label = element('span', 'palette-label', definition.label);
       const add = element('span', 'palette-add', '+');
       button.append(label, add);
+      button.draggable = definition.overlay !== true;
+      if (definition.overlay) {
+        button.title = '浮层组件：点击添加到浮层列表';
+      }
+      button.addEventListener('dragstart', (event) => {
+        if (definition.overlay) {
+          event.preventDefault();
+          return;
+        }
+        if (!allowVisualEdit()) {
+          event.preventDefault();
+          return;
+        }
+        draggedComponentType = definition.type;
+        event.dataTransfer?.setData('application/x-layout-dsl-component', definition.type);
+        event.dataTransfer?.setData('text/plain', definition.type);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy';
+        button.classList.add('dragging');
+      });
       group.append(button);
     }
     paletteElement.append(group);
@@ -357,6 +580,12 @@ function appendCanvasNode(
     ? new Map(packageSource.files.map(({ path: filePath, content }) => [filePath, content]))
     : undefined;
   const template = variant && files ? packageText(files.get(variant.template)) : undefined;
+  const renderProps: Record<string, unknown> = { ...props };
+  if (node.type === 'Table') {
+    const rows = Array.isArray(props.rows) ? props.rows : [];
+    renderProps.rows = rows;
+    renderProps.total = rows.length;
+  }
 
   if (
     manifest &&
@@ -376,76 +605,21 @@ function appendCanvasNode(
       ${packageStyles(manifest, packageSource, variantName)}
     `;
     shadow.append(style);
-    const templateContent = sanitizedTemplate(template, files, variant.template);
-    const boundChildren: Array<{ name: string; values: unknown[]; path: PathSegment[] }> = [];
-    for (const boundElement of templateContent.querySelectorAll<HTMLElement>(
-      '[data-crp-prop], [data-crp-style], [data-crp-class], [data-crp-attr], [data-crp-children], [data-crp-slot]',
-    )) {
-      const propName = boundElement.dataset.crpProp;
-      if (propName) {
-        const propValue = props[propName];
-        boundElement.textContent =
-          typeof propValue === 'string' ||
-          typeof propValue === 'number' ||
-          typeof propValue === 'boolean'
-            ? String(propValue)
-            : '';
-        boundElement.removeAttribute('data-crp-prop');
-      }
-      const styleBinding = boundElement.dataset.crpStyle;
-      if (styleBinding === 'style') {
-        const styles = isRecord(props.style) ? props.style : {};
-        for (const [property, styleValue] of Object.entries(styles)) {
-          applySafeStyle(boundElement, property, styleValue);
-        }
-        boundElement.removeAttribute('data-crp-style');
-      }
-      const classBindings = boundElement.dataset.crpClass;
-      if (classBindings) {
-        applyBoundClasses(boundElement, props, classBindings);
-        boundElement.removeAttribute('data-crp-class');
-      }
-      const attributeBindings = boundElement.dataset.crpAttr;
-      if (attributeBindings) {
-        applyBoundAttributes(boundElement, props, attributeBindings);
-        boundElement.removeAttribute('data-crp-attr');
-      }
-      if (boundElement.hasAttribute('data-crp-children')) {
-        boundElement.removeAttribute('data-crp-children');
-        const slot = element('slot');
-        slot.name = 'crp-children';
-        boundElement.replaceChildren(slot);
-        if (Array.isArray(node.children)) {
-          boundChildren.push({
-            name: 'crp-children',
-            values: node.children,
-            path: [...path, 'children'],
-          });
-        }
-      }
-      const slotName = boundElement.dataset.crpSlot;
-      if (slotName) {
-        boundElement.removeAttribute('data-crp-slot');
-        const slotNodes = isRecord(node.slots) ? node.slots[slotName] : undefined;
-        const slot = element('slot');
-        slot.name = slotName;
-        boundElement.replaceChildren(slot);
-        if (Array.isArray(slotNodes)) {
-          boundChildren.push({
-            name: slotName,
-            values: slotNodes,
-            path: [...path, 'slots', slotName],
-          });
-        }
-      }
-    }
-    shadow.append(templateContent);
-    for (const { name, values, path: childPath } of boundChildren) {
-      values.forEach((child, index) => {
-        appendCanvasNode(renderHost, child, [...childPath, index]);
-        const renderedChild = renderHost.lastElementChild;
-        if (renderedChild instanceof HTMLElement) renderedChild.slot = name;
+    shadow.append(renderCrpTemplate(template, files, variant.template, renderProps));
+    if (Array.isArray(node.children)) {
+      node.children.forEach((child, index) => {
+        appendCanvasNode(renderHost, child, [...path, 'children', index]);
       });
+    }
+    if (isRecord(node.slots)) {
+      for (const [slotName, slotValues] of Object.entries(node.slots)) {
+        if (!Array.isArray(slotValues)) continue;
+        slotValues.forEach((child, index) => {
+          appendCanvasNode(renderHost, child, [...path, 'slots', slotName, index]);
+          const renderedChild = renderHost.lastElementChild;
+          if (renderedChild instanceof HTMLElement) renderedChild.slot = slotName;
+        });
+      }
     }
     body.append(renderHost);
   } else {
@@ -495,7 +669,23 @@ function appendCanvasNode(
   container.append(card);
 }
 
+function updateCanvasModeButtons(): void {
+  modeEditButton.classList.toggle('active', canvasMode === 'edit');
+  modeEditButton.setAttribute('aria-pressed', String(canvasMode === 'edit'));
+  modePreviewButton.classList.toggle('active', canvasMode === 'preview');
+  modePreviewButton.setAttribute('aria-pressed', String(canvasMode === 'preview'));
+}
+
+function setCanvasMode(mode: 'edit' | 'preview'): void {
+  canvasMode = mode;
+  updateCanvasModeButtons();
+  renderCanvas();
+  status(mode === 'preview' ? '预览模式' : '编辑模式');
+}
+
 function renderCanvas(): void {
+  canvasElement.classList.toggle('canvas-edit', canvasMode === 'edit');
+  canvasElement.classList.toggle('canvas-preview', canvasMode === 'preview');
   canvasElement.replaceChildren();
   requireElement(root.querySelector<HTMLElement>('#canvas-title'), '#canvas-title').textContent =
     activeSection === 'layout' ? '布局画布' : '浮层画布';
@@ -988,10 +1178,24 @@ function renderIssues(): void {
     const message = typeof issue.message === 'string' ? issue.message : '未知校验问题';
     const pointer = typeof issue.pointer === 'string' ? issue.pointer : '';
     const file = issue.source?.file ?? fileName;
-    const line = typeof issue.source?.line === 'number' ? `:${issue.source.line}` : '';
+    const line = typeof issue.source?.line === 'number' ? issue.source.line : undefined;
+    const column = typeof issue.source?.column === 'number' ? issue.source.column : undefined;
+    const location = `${file}${line === undefined ? '' : `:${line}`}${
+      column === undefined ? '' : `:${column}`
+    }`;
     details.append(element('strong', 'issue-message', message));
-    details.append(element('span', 'issue-location', `${file}${line} ${pointer}`));
+    details.append(
+      element('span', 'issue-location', pointer ? `${location} ${pointer}` : location),
+    );
     row.append(element('span', 'issue-icon', issue.severity === 'error' ? '!' : 'i'), details);
+    if (line !== undefined) {
+      row.classList.add('issue-locatable');
+      row.dataset.sourceLine = String(line);
+      row.dataset.sourceColumn = String(column ?? 1);
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.title = '点击跳转到源码位置';
+    }
     issuesElement.append(row);
   }
 }
@@ -1023,8 +1227,13 @@ function render(): void {
   renderPalette();
   renderTree();
   renderCanvas();
+  updateCanvasModeButtons();
   renderInspector();
-  if (!sourceDirty) sourceEditor.value = sourceText;
+  if (!sourceDirty) {
+    sourceEditor.value = sourceText;
+    updateSourceLineNumbers();
+    syncSourceScroll();
+  }
   renderIssues();
   updateDirtyIndicators();
 }
@@ -1040,9 +1249,14 @@ function selectPath(path: PathSegment[]): void {
 function addChild(type: string): void {
   if (!allowVisualEdit()) return;
   const definition = definitionsByType.get(type);
+  if (!definition) return;
+  if (definition.overlay) {
+    addOverlayOfType(type);
+    return;
+  }
   const project = readProject(projectDocument);
   const parent = getCurrentNode();
-  if (!definition || !parent) return;
+  if (!parent) return;
   const parentDefinition = definitionsByType.get(parent.type);
   if (!parentDefinition?.capabilities?.container) {
     status('所选组件不支持子节点', true);
@@ -1058,14 +1272,11 @@ function addChild(type: string): void {
   render();
 }
 
-function addOverlay(): void {
+function addOverlayOfType(type: string): void {
   if (!allowVisualEdit()) return;
-  const definition =
-    definitionsByType.get('Modal') ??
-    definitionsByType.get('Drawer') ??
-    componentDefinitions.find((item) => item.capabilities?.container);
-  if (!definition) {
-    status('没有可用的容器组件定义', true);
+  const definition = definitionsByType.get(type);
+  if (!definition?.overlay) {
+    status(`组件 ${type} 不是浮层组件`, true);
     return;
   }
   const project = readProject(projectDocument);
@@ -1076,6 +1287,15 @@ function addOverlay(): void {
   setSourceFromDocument();
   validateProject();
   render();
+}
+
+function addOverlay(): void {
+  const definition = componentDefinitions.find((item) => item.overlay);
+  if (!definition) {
+    status('没有可用的浮层组件定义', true);
+    return;
+  }
+  addOverlayOfType(definition.type);
 }
 
 function applyLengthEdit(path: PathSegment[], control: HTMLElement): void {
@@ -1253,7 +1473,7 @@ async function importRenderPackage(files: FileList | null): Promise<void> {
     const manifestFile = manifestFiles[0];
     const manifestPath = manifestFile.webkitRelativePath || manifestFile.name;
     const rootPrefix = manifestPath.slice(0, manifestPath.lastIndexOf('/') + 1);
-    const source: LdcRenderPackageSource = {
+    const source: RenderPackageSource = {
       fileName: manifestPath,
       source: await manifestFile.text(),
       files: await Promise.all(
@@ -1342,11 +1562,23 @@ sourceEditor.addEventListener('input', () => {
   sourceText = sourceEditor.value;
   sourceDirty = true;
   stateVersion += 1;
+  updateSourceLineNumbers();
   status('YAML 有未应用的修改');
   updateDirtyIndicators();
 });
+sourceEditor.addEventListener('scroll', syncSourceScroll);
+sourceEditor.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+  event.preventDefault();
+  const start = sourceEditor.selectionStart;
+  const end = sourceEditor.selectionEnd;
+  sourceEditor.setRangeText('  ', start, end, 'end');
+  sourceEditor.dispatchEvent(new Event('input', { bubbles: true }));
+});
 
-root.querySelector('#export-button')?.addEventListener('click', () => {
+function saveProject(): void {
   const blob = new Blob([sourceText], { type: 'application/yaml;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = element('a');
@@ -1354,11 +1586,82 @@ root.querySelector('#export-button')?.addEventListener('click', () => {
   link.download =
     fileName.endsWith('.yaml') || fileName.endsWith('.yml') ? fileName : `${fileName}.ldc.yaml`;
   link.click();
-  URL.revokeObjectURL(url);
-  status(`已导出 ${link.download}`);
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  if (!sourceDirty) documentDirty = false;
+  updateDirtyIndicators();
+  status(
+    sourceDirty ? `已保存 ${link.download}（YAML 尚未应用到画布）` : `已保存 ${link.download}`,
+  );
+}
+
+root.querySelector('#export-button')?.addEventListener('click', saveProject);
+window.addEventListener('keydown', (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+  event.preventDefault();
+  saveProject();
 });
 
+rightTabButtons.forEach((button) => {
+  button.addEventListener('click', () => {
+    setRightTab(button.dataset.rightTab === 'source' ? 'source' : 'inspector');
+  });
+});
+
+modeEditButton.addEventListener('click', () => setCanvasMode('edit'));
+modePreviewButton.addEventListener('click', () => setCanvasMode('preview'));
+
+rightResizer.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  event.preventDefault();
+  const startX = event.clientX;
+  const startWidth = rightPanelWidth;
+  rightResizer.setPointerCapture(event.pointerId);
+  rightResizer.classList.add('dragging');
+  document.body.classList.add('resizing-right-panel');
+  const onMove = (moveEvent: PointerEvent) => {
+    applyRightPanelWidth(startWidth + startX - moveEvent.clientX);
+  };
+  const stop = () => {
+    rightResizer.classList.remove('dragging');
+    document.body.classList.remove('resizing-right-panel');
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', stop);
+    window.removeEventListener('pointercancel', stop);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', stop);
+  window.addEventListener('pointercancel', stop);
+});
+rightResizer.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    applyRightPanelWidth(rightPanelWidth + 16);
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    applyRightPanelWidth(rightPanelWidth - 16);
+  }
+});
+rightResizer.addEventListener('dblclick', () => applyRightPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH));
+window.addEventListener('resize', () => applyRightPanelWidth(rightPanelWidth));
+
 root.querySelector('#validate-button')?.addEventListener('click', validateProject);
+
+issuesElement.addEventListener('click', (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const row = target.closest<HTMLElement>('[data-source-line]');
+  if (!row?.dataset.sourceLine) return;
+  revealSourcePosition(Number(row.dataset.sourceLine), Number(row.dataset.sourceColumn ?? '1'));
+});
+
+issuesElement.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (!(event.target instanceof HTMLElement)) return;
+  const row = event.target.closest<HTMLElement>('[data-source-line]');
+  if (!row) return;
+  event.preventDefault();
+  row.click();
+});
 
 paletteElement.addEventListener('click', (event) => {
   const target = event.target;
@@ -1379,6 +1682,20 @@ canvasElement.addEventListener('click', (event) => {
   if (!(target instanceof Element)) return;
   const path = parsePath(target.closest<HTMLElement>('[data-node-path]')?.dataset.nodePath);
   if (path) selectPath(path);
+});
+canvasElement.addEventListener('dragover', handleCanvasDragOver);
+canvasElement.addEventListener('dragleave', (event) => {
+  if (!(event.relatedTarget instanceof Node) || !canvasElement.contains(event.relatedTarget)) {
+    clearDropTarget();
+  }
+});
+canvasElement.addEventListener('drop', handleCanvasDrop);
+window.addEventListener('dragend', () => {
+  draggedComponentType = undefined;
+  paletteElement.querySelectorAll<HTMLElement>('.palette-item.dragging').forEach((item) => {
+    item.classList.remove('dragging');
+  });
+  clearDropTarget();
 });
 
 inspectorElement.addEventListener('change', (event) => {
@@ -1457,6 +1774,7 @@ root.querySelector('#apply-source')?.addEventListener('click', () => {
   status('YAML 已应用');
 });
 
+applyRightPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH);
 render();
 validateProject();
 window.addEventListener('beforeunload', (event) => {

@@ -1,9 +1,34 @@
 {
   "name": "layout-dsl-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Browser-based visual studio for Layout DSL projects",
+  "license": "Apache-2.0",
+  "author": "Leonardo <3572113478@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Leonardo-lijianan/layout-dsl-studio.git"
+  },
+  "homepage": "https://github.com/Leonardo-lijianan/layout-dsl-studio#readme",
+  "bugs": {
+    "url": "https://github.com/Leonardo-lijianan/layout-dsl-studio/issues"
+  },
+  "keywords": [
+    "layout",
+    "layout-dsl",
+    "dsl",
+    "studio",
+    "visual-editor",
+    "low-code",
+    "layout-dsl-studio"
+  ],
   "type": "module",
   "files": ["dist/"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -15,15 +40,15 @@
     "format": "biome format --write .",
     "check": "biome check .",
     "check:fix": "biome check --write ."
- },
- "dependencies": {
-    "any-dsl-core": "0.1.0",
-    "layout-dsl-core": "0.1.0",
+  },
+  "dependencies": {
+    "any-dsl-core": "0.1.1",
+    "layout-dsl-core": "0.2.0",
     "yaml": "^2.9.1"
   },
- "devDependencies": {
+  "devDependencies": {
     "@biomejs/biome": "^2.6.12",
-   "@types/node": "^26.6.12",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vite": "^8.4.6"
   }

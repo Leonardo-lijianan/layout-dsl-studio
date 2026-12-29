@@ -1,7 +1,7 @@
 import coreSpec from 'any-dsl-core/assets/schemas/core.adc.yaml?raw';
-import compositeCatalog from 'layout-dsl-core/assets/components/builtin/composite.cds.yaml?raw';
-import formCatalog from 'layout-dsl-core/assets/components/builtin/form.cds.yaml?raw';
-import layoutCatalog from 'layout-dsl-core/assets/components/builtin/layout.cds.yaml?raw';
+import compositeCatalog from 'layout-dsl-core/assets/components/builtin/composite.ccl.yaml?raw';
+import formCatalog from 'layout-dsl-core/assets/components/builtin/form.ccl.yaml?raw';
+import layoutCatalog from 'layout-dsl-core/assets/components/builtin/layout.ccl.yaml?raw';
 import alertPackage from 'layout-dsl-core/assets/render-packages/builtin/alert/package.crp.yaml?raw';
 import alertBaseStyles from 'layout-dsl-core/assets/render-packages/builtin/alert/styles/base.css?raw';
 import alertErrorStyles from 'layout-dsl-core/assets/render-packages/builtin/alert/styles/error.css?raw';
@@ -26,24 +26,22 @@ import tagBlueStyles from 'layout-dsl-core/assets/render-packages/builtin/tag/st
 import tagGreenStyles from 'layout-dsl-core/assets/render-packages/builtin/tag/styles/green.css?raw';
 import tagNeutralStyles from 'layout-dsl-core/assets/render-packages/builtin/tag/styles/neutral.css?raw';
 import tagTemplate from 'layout-dsl-core/assets/render-packages/builtin/tag/templates/tag.html?raw';
-import cdsSpec from 'layout-dsl-core/assets/schemas/cds.adc.yaml?raw';
-import commonSpec from 'layout-dsl-core/assets/schemas/common.adc.yaml?raw';
+import cclSpec from 'layout-dsl-core/assets/schemas/ccl.adc.yaml?raw';
 import crpSpec from 'layout-dsl-core/assets/schemas/crp.adc.yaml?raw';
 import ldcSpec from 'layout-dsl-core/assets/schemas/ldc.adc.yaml?raw';
 import exampleProject from '../projects/example.ldc.yaml?raw';
 
 const bundledSpecs = [
   { fileName: 'core.adc.yaml', source: coreSpec },
-  { fileName: 'common.adc.yaml', source: commonSpec },
-  { fileName: 'cds.adc.yaml', source: cdsSpec },
+  { fileName: 'ccl.adc.yaml', source: cclSpec },
   { fileName: 'crp.adc.yaml', source: crpSpec },
   { fileName: 'ldc.adc.yaml', source: ldcSpec },
 ];
 
 const bundledComponentCatalogs = [
-  { fileName: 'composite.cds.yaml', source: compositeCatalog },
-  { fileName: 'form.cds.yaml', source: formCatalog },
-  { fileName: 'layout.cds.yaml', source: layoutCatalog },
+  { fileName: 'composite.ccl.yaml', source: compositeCatalog },
+  { fileName: 'form.ccl.yaml', source: formCatalog },
+  { fileName: 'layout.ccl.yaml', source: layoutCatalog },
 ];
 
 const bundledRenderPackages = [

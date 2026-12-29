@@ -22,6 +22,7 @@ interface ComponentDefinition {
   type: string;
   label: string;
   category: string;
+  overlay?: boolean;
   defaults?: Record<string, unknown>;
   capabilities?: {
     container?: boolean;
@@ -120,6 +121,20 @@ function addSequenceItem(
   }
 }
 
+function insertSequenceItem(
+  document: ProjectDocument,
+  path: readonly PathSegment[],
+  index: number,
+  value: unknown,
+): boolean {
+  const sequence = document.getIn(path as (string | number)[], true);
+  if (!isSeq(sequence) || !Number.isInteger(index) || index < 0 || index > sequence.items.length) {
+    return false;
+  }
+  sequence.items.splice(index, 0, document.createNode(value));
+  return true;
+}
+
 function removeSequenceItem(document: ProjectDocument, path: readonly PathSegment[]): boolean {
   const index = path[path.length - 1];
   const parentPath = path.slice(0, -1);
@@ -170,6 +185,7 @@ export type { ComponentDefinition, LdcNode, LdcProject, PathSegment, ProjectDocu
 export {
   addSequenceItem,
   createComponentNode,
+  insertSequenceItem,
   isLdcNode,
   isRecord,
   moveSequenceItem,

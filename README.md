@@ -12,13 +12,6 @@ npm install
 npm run dev
 ```
 
-Until `any-dsl-core` and `layout-dsl-core` are published, install them from the sibling folders
-instead (build both first; see the repository README):
-
-```sh
-npm install --no-save ../any-dsl-core ../layout-dsl-core
-```
-
 The editor opens the bundled example project by default. Its editor-owned copy lives in
 `projects/example.ldc.yaml`; the test fixture under `layout-dsl-core/test/projects` is not imported.
 Use **打开 YAML** to import a project and
@@ -41,13 +34,14 @@ The supported `extensions.x-ui.widget` controls include `table` and `tags`: `tab
 items as editable rows using the declared `columns` and item schema, with add/remove actions;
 `tags` renders the declared `options` as toggles and shows the currently selected values. Values
 keep their original YAML shapes, including object entries in mixed string/object arrays.
-The shared `ldc:common#Color` and `ldc:common#Length` types provide color-swatch/hex and
-number/unit controls. The swatch opens the native color picker. Put reusable widget defaults such
-as allowed length units and the default unit on the shared ADC type; use a component prop field's
-`extensions.x-ui` in a CDS catalog to override or add component-specific labels, grouping, and
-widget hints. Shared style fields also use `x-ui.group` to split the inspector into collapsible
+The shared `Color` and `Length` types in the CCL spec (`ccl:components`) provide color-swatch/hex
+and number/unit controls. The swatch opens the native color picker. Put reusable widget defaults
+such as allowed length units and the default unit on the shared ADC type; use a component prop
+field's `extensions.x-ui` in a CCL catalog to override or add component-specific labels, grouping,
+and widget hints. Shared style fields also use `x-ui.group` to split the inspector into collapsible
 sections such as background, typography, spacing, and layout.
 
 On desktop, the editor fills the viewport and panels scroll internally. At narrower widths, the
-document returns to normal page scrolling. Use the top-bar toggles to show or hide the project
-structure, YAML source, and validation results panels; these panels are hidden by default.
+document returns to normal page scrolling. Use the top-bar 结构 and 校验 toggles to show or hide
+the project structure and validation results panels; both are hidden by default. The YAML source
+is in the right sidebar's 源码 tab, next to 属性.
